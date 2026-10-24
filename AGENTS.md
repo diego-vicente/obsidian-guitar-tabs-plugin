@@ -243,11 +243,17 @@ this.registerInterval(window.setInterval(() => { /* ... */ }, 1000));
 | File | Responsibility |
 |---|---|
 | `src/main.ts` | Plugin lifecycle only: loads settings, registers the code block processor and settings tab. |
-| `src/renderer.ts` | VexTab parsing, VexFlow SVG rendering, theme colour replacement, readable-text tagging. |
+| `src/renderer.ts` | VexTab parsing, VexFlow SVG rendering, theme colour replacement, readable-text tagging, edit button. |
 | `src/settings.ts` | Settings tab UI (render scale, stave width). |
 | `src/types.ts` | Shared types (`GuitarTabsSettings`), defaults (`DEFAULT_SETTINGS`), and constants (`CODEBLOCK_LANGUAGE`, `CSS_PREFIX`). |
 | `src/vextab.d.ts` | Ambient type declarations for the untyped `vextab` npm package. |
-| `styles.css` | Layout-only CSS (colours are applied in JS). |
+| `src/playback.ts` | Web Audio API playback engine: converts grid data to MIDI notes, synthesises pluck-like tones, schedules playback. Zero external dependencies. |
+| `src/editor/types.ts` | Editor data model: `TabColumn`, `BarlineColumn`, `GridEntry`, `Stave`, `StaveOptions`, durations, time signatures, constants. |
+| `src/editor/grid.ts` | Interactive 6-string tablature grid: click-to-edit fret slots, duration dropdown, column actions (delete/subdivide), drag-and-drop reordering. |
+| `src/editor/serializer.ts` | Converts grid data → VexTab source string. Chains consecutive same-string notes into compact notation. Outputs `options tempo=N` when non-default. |
+| `src/editor/parser.ts` | Parses VexTab source → array of `Stave` objects. Handles chained frets, dotted durations, stave options, and `options tempo=N`. |
+| `src/editor/modal.ts` | Obsidian Modal: grid + toolbar (durations, barlines, tempo slider) + stave navigation + live preview + code view + playback controls. |
+| `styles.css` | Layout-only CSS for rendered blocks (colours applied in JS) and all editor modal styles. |
 
 ### Rendering pipeline (Obsidian)
 
@@ -256,6 +262,44 @@ this.registerInterval(window.setInterval(() => { /* ... */ }, 1000));
 3. `fitSvgToContent()` (deferred to `requestAnimationFrame`) expands the `viewBox` to the actual bounding box, removes fixed `width`/`height` attributes, and sets `width: 100%; height: auto` so CSS scales it to the container.
 4. `applyTextClass()` walks all `<text>` elements and tags those containing printable ASCII (fret numbers, annotations) with `.guitar-tabs-readable-text`. Music-notation glyphs (Unicode PUA codepoints from Bravura) are left untouched.
 5. `applyThemeColors()` replaces all hardcoded VexFlow colours (black strokes, white fills, `#444` ledger lines, etc.) with the active Obsidian theme's `--text-normal` and `--background-primary` values imperatively on every SVG element.
+6. `addEditButton()` adds a subtle "Edit" button (top-left, appears on hover) that opens the tab editor modal pre-filled with the current source. On insert, it locates the code block via `ctx.getSectionInfo()` and replaces it in the file.
+
+### Tab editor
+
+The editor is an Obsidian Modal opened by clicking the "Edit" button on a rendered code block. It provides a visual interface for composing guitar tablature without writing VexTab syntax manually.
+
+#### Editor features
+
+- **6-string grid**: clickable slots at each string position; click to type a fret number (0–24)
+- **Duration selector**: click the duration badge above each column to choose from a dropdown (Whole, Half, Quarter, 8th, 16th, 32nd) with a dotted toggle
+- **Column actions**: `···` button below each column opens a dropdown with Delete and Subdivide options (split into 2×, 4×, 8× sub-units)
+- **Drag-and-drop reordering**: drag columns and barlines to rearrange them
+- **Barline insertion**: toolbar button adds a `|` separator
+- **Multi-stave support**: stave navigation bar with Previous/Next, Play stave, New stave, Delete stave, and per-stave time signature selector
+- **Tempo control**: slider (40–240 BPM) in the toolbar; serialized as `options tempo=N` in VexTab source
+- **Live preview**: rendered notation updates on every change
+- **Code view**: shows the generated VexTab code block
+- **Playback**: Play stave (current stave only), Play all, Play ×0.5, Play ×0.75 speed variants
+- **Insert**: writes the code block back into the note, replacing the original
+
+#### Playback engine
+
+Audio synthesis uses the Web Audio API with zero external dependencies:
+
+- **Note mapping**: standard guitar tuning MIDI numbers (`E2=40, A2=45, D3=50, G3=55, B3=59, E4=64`) + fret offset
+- **Synthesis**: two detuned oscillators (triangle + sawtooth) with a pluck envelope (sharp attack, quick decay) per note
+- **Scheduling**: all notes scheduled upfront via `AudioContext.currentTime` for sample-accurate timing
+- **Duration**: converted from VexTab duration IDs using `(4 / divisor) × (60 / BPM)`, with ×1.5 for dotted notes
+
+#### Parser ↔ serializer round-trip
+
+The parser (`parser.ts`) and serializer (`serializer.ts`) are designed for lossless round-tripping of the VexTab subset the editor supports:
+
+- Chained fret notation (`0-0-2-0/1`) is expanded to individual grid columns by the parser, and re-collapsed by the serializer
+- Stave boundaries (`tabstave` directives) and options (`notation`, `tablature`, `time`) are preserved
+- Dotted durations (`:qd`, `:hd`) are parsed and serialized correctly
+- `options tempo=N` is extracted and re-emitted when non-default
+- Directives the editor doesn't handle (`text`, `voice`, `options` other than `tempo`) are silently skipped
 
 ### Obsidian Publish companion
 
@@ -268,6 +312,10 @@ The plugin's rendering is also available on Obsidian Publish sites via a compani
 - Matching CSS rules live in `publish.css`.
 
 The Publish companion section in `publish.js` sits between a header comment and the YouTube Highlighter IIFE.
+
+### Obsidian Publish companion
+
+The plugin's rendering is also available on Obsidian Publish sites via a companion script embedded in the vault's `publish.js`. The companion:
 
 ### Theme integration
 
